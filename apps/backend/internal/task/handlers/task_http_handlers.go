@@ -2463,6 +2463,7 @@ type httpMoveTaskRequest struct {
 	EntryOptions       *workflowmove.EntryOptions                 `json:"entry_options,omitempty"`
 	WorkflowChange     *models.WorkflowChangeRequest              `json:"workflow_change,omitempty"`
 	CompletionOverride *service.TaskCompletionMoveOverrideRequest `json:"completion_override,omitempty"`
+	ExpectedIdle       *models.TaskMoveIdlePrecondition           `json:"expected_idle,omitempty"`
 }
 
 // httpReorderStepTasksRequest is the frozen reorder request contract
@@ -2535,6 +2536,10 @@ func (h *TaskHandlers) httpMoveTask(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "workflow_id and workflow_step_id are required"})
 		return
 	}
+	if message, ok := validateMoveExpectedIdle(body.ExpectedIdle); !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": message})
+		return
+	}
 	result, err := h.service.MoveTaskWithOptions(
 		c.Request.Context(), c.Param("id"),
 		body.WorkflowID, body.WorkflowStepID, body.Position,
@@ -2544,6 +2549,7 @@ func (h *TaskHandlers) httpMoveTask(c *gin.Context) {
 			EntryOptions:              body.EntryOptions,
 			WorkflowChange:            body.WorkflowChange,
 			CompletionOverride:        body.CompletionOverride,
+			ExpectedIdle:              body.ExpectedIdle,
 		},
 	)
 	if err != nil {

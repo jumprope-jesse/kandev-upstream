@@ -400,7 +400,24 @@ export type MoveTaskPayload = {
   entry_options?: WorkflowMoveEntryOptions | null;
   workflow_change?: WorkflowChangePayload | null;
   completion_override?: TaskCompletionMoveOverride | null;
+  expected_idle?: TaskMoveExpectedIdle | null;
 };
+
+/**
+ * Idle snapshot the server re-checks atomically with the move. A failed check
+ * returns 409 with code `move_precondition_failed` and one of the reasons below.
+ */
+export type TaskMoveExpectedIdle = {
+  session_id: string;
+  source_step_id: string;
+  queue_incarnation?: string;
+};
+
+export type TaskMovePreconditionReason =
+  | "step_changed"
+  | "session_not_primary"
+  | "turn_active"
+  | "queue_nonempty";
 
 export type TaskCompletionMoveOverride = {
   expected_revision: number;

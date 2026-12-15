@@ -567,6 +567,7 @@ type wsMoveTaskRequest struct {
 	EntryOptions       *workflowmove.EntryOptions                 `json:"entry_options,omitempty"`
 	WorkflowChange     *models.WorkflowChangeRequest              `json:"workflow_change,omitempty"`
 	CompletionOverride *service.TaskCompletionMoveOverrideRequest `json:"completion_override,omitempty"`
+	ExpectedIdle       *models.TaskMoveIdlePrecondition           `json:"expected_idle,omitempty"`
 }
 
 func (h *TaskHandlers) wsMoveTask(ctx context.Context, msg *ws.Message) (*ws.Message, error) {
@@ -583,6 +584,9 @@ func (h *TaskHandlers) wsMoveTask(ctx context.Context, msg *ws.Message) (*ws.Mes
 	if req.WorkflowStepID == "" {
 		return ws.NewError(msg.ID, msg.Action, ws.ErrorCodeValidation, "workflow_step_id is required", nil)
 	}
+	if message, ok := validateMoveExpectedIdle(req.ExpectedIdle); !ok {
+		return ws.NewError(msg.ID, msg.Action, ws.ErrorCodeValidation, message, nil)
+	}
 
 	result, err := h.service.MoveTaskWithOptions(
 		ctx,
@@ -596,9 +600,13 @@ func (h *TaskHandlers) wsMoveTask(ctx context.Context, msg *ws.Message) (*ws.Mes
 			EntryOptions:              req.EntryOptions,
 			WorkflowChange:            req.WorkflowChange,
 			CompletionOverride:        req.CompletionOverride,
+			ExpectedIdle:              req.ExpectedIdle,
 		},
 	)
 	if err != nil {
+		if reason, ok := models.TaskMovePreconditionReason(err); ok {
+			return movePreconditionWSError(msg, reason)
+		}
 		var approvalsErr *service.ApprovalsPendingMoveError
 		if errors.As(err, &approvalsErr) {
 			return ws.NewError(msg.ID, msg.Action, ws.ErrorCodeConflict, approvalsErr.Error(), map[string]interface{}{

@@ -263,6 +263,7 @@ func handleSelectedMoveError(c *gin.Context, log *logger.Logger, err error) {
 	switch {
 	case isClientDisconnect(err):
 		abortClientDisconnect(c)
+	case writeMovePreconditionHTTPError(c, err):
 	case errors.As(err, &approvalsErr):
 		c.JSON(http.StatusConflict, gin.H{
 			"code":              "task_approvals_pending",

@@ -1443,11 +1443,20 @@ func (r *Repository) updateTaskTx(
 	if err := r.managedDeletionBarrierTx(ctx, tx, task.ID); err != nil {
 		return "", 0, err
 	}
+	idle, guarded, err := r.lockTaskMoveIdleFromContextTx(ctx, tx)
+	if err != nil {
+		return "", 0, err
+	}
 	fromWorkflowID, fromStepID, err := r.readAndValidateTaskUpdateSourceInTx(
 		ctx, tx, task, expectedWorkflowID, preservePosition, workflowChangeSource,
 	)
 	if err != nil {
 		return "", 0, err
+	}
+	if guarded {
+		if err := r.checkTaskMoveIdlePreconditionTx(ctx, tx, task.ID, fromStepID, idle); err != nil {
+			return "", 0, err
+		}
 	}
 	current, err := r.readTaskCompletionMoveSourceTx(ctx, tx, task.ID, fromWorkflowID, fromStepID)
 	if err != nil {
@@ -2254,6 +2263,10 @@ func (r *Repository) updateTaskWithWorkflowStepAdmissionAttempt(
 			return false, false, err
 		}
 	}
+	idle, guarded, err := r.lockTaskMoveIdleFromContextTx(ctx, tx)
+	if err != nil {
+		return false, false, err
+	}
 	if err := r.lockWorkflowStepsForAdmission(ctx, tx, targetStepID, sourceStepID); err != nil {
 		return false, false, err
 	}
@@ -2270,6 +2283,11 @@ func (r *Repository) updateTaskWithWorkflowStepAdmissionAttempt(
 	}
 	if !found {
 		return false, false, fmt.Errorf("%w: %s", ErrTaskNotFound, task.ID)
+	}
+	if guarded {
+		if err := r.checkTaskMoveIdlePreconditionTx(ctx, tx, task.ID, actualSourceStepID, idle); err != nil {
+			return false, false, err
+		}
 	}
 	if actualSourceStepID != sourceStepID {
 		if workflowChangeSource != nil {
@@ -2470,7 +2488,9 @@ func (r *Repository) updateTaskWithWorkflowStepAdmissionAttempt(
 	} else {
 		delete(task.Metadata, models.MetaKeyTaskManagementDeferredFence)
 	}
-	entryID, markerEntryID, err := r.updateTaskTx(ctx, tx, task, expectedWorkflowID, false, false, workflowChangeSource, admission)
+	entryID, markerEntryID, err := r.updateTaskTx(
+		models.WithoutTaskMoveIdlePrecondition(ctx), tx, task, expectedWorkflowID, false, false, workflowChangeSource, admission,
+	)
 	if err != nil {
 		return false, false, err
 	}

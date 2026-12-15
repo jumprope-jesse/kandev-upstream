@@ -528,6 +528,11 @@ type MoveTaskOptions struct {
 	// WorkflowChange opts this single-task move into source/version checks and
 	// atomically replaces the task's destination workflow agent overrides.
 	WorkflowChange *models.WorkflowChangeRequest
+	// ExpectedIdle makes the move conditional on the caller's idle snapshot:
+	// the task still on the source step, the session still primary, no open or
+	// launching turn, and no queued or claimed input. The repository rechecks
+	// it in the move transaction and fails with *models.TaskMovePreconditionError.
+	ExpectedIdle *models.TaskMoveIdlePrecondition
 }
 
 // ExactTaskMoveOperation binds a move to the approved Host command and the
@@ -705,6 +710,9 @@ func (s *Service) MoveTaskWithOptions(
 	if opts.ExpectedStepID != "" && task.WorkflowStepID != opts.ExpectedStepID {
 		return nil, fmt.Errorf("%w: expected step %q, task is now in %q",
 			ErrStepApprovalChanged, opts.ExpectedStepID, task.WorkflowStepID)
+	}
+	if err := precheckMoveExpectedIdle(task, opts.ExpectedIdle); err != nil {
+		return nil, err
 	}
 	if opts.WorkflowChange != nil {
 		if err := validateWorkflowChangeSource(task, workflowID, workflowStepID, opts.WorkflowChange); err != nil {
@@ -895,6 +903,9 @@ func (s *Service) MoveTaskWithOptions(
 		})
 	}
 
+	if opts.ExpectedIdle != nil {
+		moveCtx = models.WithTaskMoveIdlePrecondition(moveCtx, *opts.ExpectedIdle)
+	}
 	_, err = s.updateMovedTask(moveCtx, task, oldStepID, targetStep, admittedState, opts, admission)
 	if err != nil {
 		s.logger.Error("failed to move task", zap.String("task_id", id), zap.Error(err))
@@ -1681,7 +1692,7 @@ func (s *Service) updateMovedTaskCrossStep(
 			ctx, task, oldStepID, targetStep.ID, targetStep.WIPLimit, admittedState, true, expectedWorkflowID,
 		)
 	}
-	if expectedWorkflowID != "" {
+	if expectedWorkflowID != "" || opts.ExpectedIdle != nil {
 		// The CAS-guarded caller (plugin moves) always runs against a
 		// production repository, which implements the atomic variant above.
 		// A repository that only exposes the legacy admission method has no
@@ -1713,6 +1724,22 @@ func (s *Service) updateMovedTaskCrossStep(
 		return false, err
 	}
 	return admitted, nil
+}
+
+// precheckMoveExpectedIdle validates an expected-idle precondition and fails
+// fast when the unlocked task snapshot already shows a different step. The
+// authoritative check runs again inside the move transaction.
+func precheckMoveExpectedIdle(task *models.Task, expected *models.TaskMoveIdlePrecondition) error {
+	if expected == nil {
+		return nil
+	}
+	if err := expected.Validate(); err != nil {
+		return err
+	}
+	if task.WorkflowStepID != expected.SourceStepID {
+		return models.NewTaskMovePreconditionError(models.TaskMovePreconditionStepChanged)
+	}
+	return nil
 }
 
 func (s *Service) syncTaskStateForQueuePromotion(ctx context.Context, task *models.Task, targetStep *wfmodels.WorkflowStep) error {
