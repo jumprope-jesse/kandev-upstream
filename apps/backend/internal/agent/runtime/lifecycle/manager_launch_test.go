@@ -1453,8 +1453,10 @@ func TestLaunch_UsesPreparedWorkspacePathForWorktree(t *testing.T) {
 func TestLaunch_PublishesPrepareCompletionOnLegacyRouteEnvError(t *testing.T) {
 	log := newTestLogger()
 	eventBus := &MockEventBusWithTracking{}
+	execRegistry := NewExecutorRegistry(log)
+	execRegistry.Register(&MockExecutor{name: executor.NameStandalone})
 	mgr := NewManager(
-		newTestRegistry(), eventBus, nil,
+		newTestRegistry(), eventBus, execRegistry,
 		&MockCredentialsManager{}, &MockProfileResolver{}, nil,
 		ExecutorFallbackWarn, "", log,
 	)
@@ -1730,7 +1732,7 @@ func TestLaunch_PromotesWorkspaceOnlyExecution(t *testing.T) {
 	require.GreaterOrEqual(t, len(got.AgentArgs), 2, "promotion must populate structured argv")
 	require.Equal(t, []string{"/opt/wrapper dir/wrapper", "--"}, got.LaunchWrapper.Argv,
 		"promotion must preserve the separate wrapper token containing spaces")
-	require.Equal(t, "acp-session-abc", got.ACPSessionID, "ACPSessionID must be carried over from the request")
+	require.Equal(t, "acp-session-abc", got.ACPSessionID(), "ACPSessionID must be carried over from the request")
 	require.True(t, got.isResumedSession, "isResumedSession must be set when PreviousExecutionID is non-empty")
 }
 
@@ -2333,6 +2335,7 @@ func TestLaunch_RollsBackWhenTaskCleanupBeginsDuringRegistration(t *testing.T) {
 		upserted: make(chan struct{}),
 		running: &models.ExecutorRunning{
 			SessionID: "session-cleanup-race", ExecutionProfileID: "profile-1", ResumeToken: "resume-token",
+			Runtime: agentruntime.RuntimeStandalone,
 		},
 	}
 	mgr.SetExecutorRunningWriter(writer)
@@ -2575,10 +2578,10 @@ func TestLaunch_PersistsDockerRuntimeSecrets(t *testing.T) {
 		t.Fatalf("Launch returned error: %v", err)
 	}
 
-	if got := mgr.revealRuntimeSecret(context.Background(), execution.MetadataSnapshot(), MetadataKeyAuthTokenSecret); got != "agentctl-token" {
+	if got := mgr.revealRuntimeSecret(context.Background(), buildRunningFromExecution(execution, nil), MetadataKeyAuthTokenSecret); got != "agentctl-token" {
 		t.Fatalf("revealed auth token = %q, want agentctl-token", got)
 	}
-	if got := mgr.revealRuntimeSecret(context.Background(), execution.MetadataSnapshot(), MetadataKeyBootstrapNonceSecret); got != "bootstrap-nonce" {
+	if got := mgr.revealRuntimeSecret(context.Background(), buildRunningFromExecution(execution, nil), MetadataKeyBootstrapNonceSecret); got != "bootstrap-nonce" {
 		t.Fatalf("revealed bootstrap nonce = %q, want bootstrap-nonce", got)
 	}
 }

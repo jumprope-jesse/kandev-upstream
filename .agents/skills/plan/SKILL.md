@@ -41,6 +41,19 @@ docs/plans/<initiative>/task-<NN>-<short-slug>.md
 
 `plan.md` is the work-package manifest. Each `task-*.md` file is one work order.
 
+## Solution simplicity (KISS)
+
+Choose the simplest solution that fully satisfies current requirements and solves
+the stated problem. Keep the design and work orders proportional to that problem.
+
+- Reuse existing patterns, components, and dependencies.
+- Avoid speculative abstractions, extra layers, configuration, and dependencies
+  for hypothetical future needs.
+- Preserve required correctness, security, compatibility, and failure handling.
+- If added complexity is necessary, identify the current requirement or concrete
+  constraint that needs it. Explain why a simpler approach is insufficient.
+- Before handoff, remove unnecessary scope, indirection, and work-order splits.
+
 ## Workflow
 
 ### 1. Map the change
@@ -56,6 +69,10 @@ Identify:
 - Existing models, repositories, services, handlers, clients, stores, and UI.
 - Existing tests and end-to-end patterns.
 - The dependency order for implementation.
+
+For scheduling, background delivery, or task/session lifecycle changes, use the
+[lifecycle evidence checklist](../tdd/references/lifecycle-evidence.md). Keep
+its scenario mapping in the current work order's results.
 
 Use `python3 scripts/list-docs.py decisions --text <capability-term> --format paths`
 to locate relevant decisions. Stop when the requirements, system design, ADRs,
@@ -96,6 +113,7 @@ State the result, the implementation order, and the reason for that order.
 
 Name exact files, symbols, schema changes, contracts, and integration points.
 Organize this section by implementation boundary or vertical slice.
+Explain why the approach is the simplest sufficient solution.
 
 For a shared provider or adapter path, include a compact compatibility matrix
 covering the provider, transport, identity or capability shape, intended
@@ -146,10 +164,12 @@ Use this structure:
 ````markdown
 ---
 id: "01-<slug>"
+specification_version: 1
 title: "<Title>"
 status: pending
 wave: 1
 depends_on: []
+finishes_after: []
 plan: "plan.md"
 requirements:
   - REQ-<SYSTEM>-<CAPABILITY>-001
@@ -183,7 +203,21 @@ For a UI work order, include its relevant view or excerpt from the plan with
 the same view label, a link to the full preview, and applicable AC references.
 Omit for work orders without rendered UI changes.
 
+## Scenarios
+
+Replace this example with one entry per mandatory scenario. List all relevant
+repo-relative source and test files in inputs, including untracked files once
+created. Exclude reports and progress notes. Use an empty surfaces array only
+when nothing visible changes. Keep each block under 64 KiB.
+
+```json
+{"version":1,"inputs":["scripts/plan.py"],"scenarios":[{"id":"reload","ac":["AC-<SYSTEM>-<CAPABILITY>-001.1"],"owner":"01-<slug>","setup":"seed one task","action":"reload","expected":"one card","check":"managed Playwright","surfaces":["desktop","phone"]}]}
+```
+
 ## Verification
+
+List each required scenario with its AC, setup, action, observable effect
+and check per [execution and evidence](../../../docs/specs/guide/plans-and-work-orders.md#execution-and-evidence).
 
 ```bash
 <exact targeted command>
@@ -209,6 +243,11 @@ Name prior work orders or write `None`.
 
 - Requirement and system-design sections.
 - Existing code and test patterns.
+
+## Resume
+
+Replace at handoff with completed work, evidence, remaining work, blockers
+and next action. Omit before work starts.
 
 ## Results
 
@@ -254,6 +293,12 @@ never rely on a preceding `cd`. Confirm each referenced path exists and stays
 inside the tool or package scope, and that every changed test suite is covered
 before marking Results complete. Record actual results, not planned or stale counts.
 
+When an acceptance criterion defines a benchmark bound, keep the plan and work
+order `in_progress` until the criterion's benchmark procedure satisfies every
+bound. Record measured values and environment caveats; a missed or unmeasured
+bound is not acceptance, and an earlier or different benchmark run cannot
+substitute for it.
+
 Before marking a new plan package complete, run `git diff --check --
 docs/plans/<initiative>` and `git status --short -- docs/plans/<initiative>`;
 the status check catches untracked work orders. Confirm every work order names
@@ -264,9 +309,14 @@ plan's system-design list. Run the repository's PR-documentation coverage
 preflight when one is available; `list-docs` and specification lint alone do
 not prove this cross-reference coverage.
 
-Do not add generic QA, review, simplify, security, or full-verification tasks.
-Task checks provide pre-PR evidence. Configured PR reviewers provide semantic
-review after the PR opens.
+Do not add generic QA, review, simplify, security or full verification as work orders.
+For [feature analysis](../feature-workflow/references/analysis.md),
+identify the highest-risk journey, a plausible failure and expected proof
+in the owning order's Verification section. List the affected source, tests
+and fixtures in scenario inputs. The checker includes linked requirements
+and designs automatically. For nonvisual checks use `"surfaces":[]` and name
+the boundary in the check. Reserve surfaces for rendered layouts. Keep
+reviewer judgments separate from the implementer's Results.
 
 ### 5. End the design turn
 

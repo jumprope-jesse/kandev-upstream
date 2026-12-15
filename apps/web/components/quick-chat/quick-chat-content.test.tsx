@@ -2,7 +2,9 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const useSubmitHandlerSpy = vi.hoisted(() => vi.fn());
+const chatInputAreaSpy = vi.hoisted(() => vi.fn());
 const useQuickChatInitialDraftSpy = vi.hoisted(() => vi.fn());
+const messageListPropsSpy = vi.hoisted(() => vi.fn());
 const panelState = vi.hoisted(
   () =>
     ({
@@ -30,7 +32,10 @@ vi.mock("@/components/task/chat/use-chat-panel-state", () => ({
 }));
 
 vi.mock("@/components/task/chat/chat-input-area", () => ({
-  ChatInputArea: () => <div data-testid="chat-input-area" />,
+  ChatInputArea: (props: Record<string, unknown>) => {
+    chatInputAreaSpy(props);
+    return <div data-testid="chat-input-area" />;
+  },
   useSubmitHandler: (
     state: unknown,
     onSend: unknown,
@@ -47,7 +52,10 @@ vi.mock("@/components/task/chat/clarification-panel-section", () => ({
 }));
 
 vi.mock("@/components/task/chat/message-list", () => ({
-  MessageList: () => <div data-testid="message-list" />,
+  MessageList: (props: Record<string, unknown>) => {
+    messageListPropsSpy(props);
+    return <div data-testid="message-list" />;
+  },
 }));
 
 vi.mock("@/lib/session-workspace-path", () => ({
@@ -110,6 +118,39 @@ describe("QuickChatContent initialDraft", () => {
         draft: "why is KAN-418 here?",
         initialPrompt: undefined,
         chatInputRef: expect.objectContaining({ current: null }),
+      }),
+    );
+  });
+});
+
+describe("QuickChatContent toolbar variant", () => {
+  it("forwards the reduced toolbar variant to the composer unchanged", () => {
+    render(<QuickChatContent sessionId="session-1" toolbarVariant="attachments" />);
+
+    expect(chatInputAreaSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ toolbarVariant: "attachments" }),
+    );
+  });
+});
+
+describe("QuickChatContent history readiness", () => {
+  it("keeps Quick Chat placement pending during cached history refresh", () => {
+    panelState.historyRefreshPending = true;
+    const view = render(<QuickChatContent sessionId="session-1" placeholderOverride="first" />);
+
+    expect(messageListPropsSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        messagesLoading: false,
+        historyRefreshPending: true,
+      }),
+    );
+
+    panelState.historyRefreshPending = false;
+    view.rerender(<QuickChatContent sessionId="session-1" placeholderOverride="settled" />);
+    expect(messageListPropsSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        messagesLoading: false,
+        historyRefreshPending: false,
       }),
     );
   });

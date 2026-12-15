@@ -1057,8 +1057,15 @@ Tasks are work items that can be executed by AI agents.
 | `id` | string | ✅ | Task ID |
 | `column_id` | string | ✅ | Target column ID |
 | `position` | int | ❌ | Position in column (0-indexed) |
+| `expected_idle` | object | ❌ | `{session_id, source_step_id, queue_incarnation?}` idle snapshot re-checked atomically with the move |
 
 **Response:** Updated task object with new `column_id` and `position`
+
+When `expected_idle` no longer holds, the task is not moved and the response is a
+`conflict` error with details `{"error_code": "move_precondition_failed", "reason": ...}`,
+where `reason` is `step_changed`, `session_not_primary`, `turn_active`, or
+`queue_nonempty`. `POST /api/v1/tasks/:id/move` accepts the same field and returns
+HTTP 409 with `{"error", "code": "move_precondition_failed", "reason"}`.
 
 ### `task.state`
 

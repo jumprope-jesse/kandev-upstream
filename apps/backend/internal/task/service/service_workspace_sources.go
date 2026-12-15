@@ -32,8 +32,13 @@ const (
 
 type WorkspaceSourceInput struct {
 	Kind                                                                                                                              WorkspaceSourceKind
+	CheckoutOptions                                                                                                                   *models.RepositoryCheckoutOptions
 	RepositoryID, LocalPath, GitHubURL, RemoteURL, Provider, ProviderHost, ProviderScope, ProviderRepoID, ProviderOwner, ProviderName string
-	BaseBranch, CheckoutBranch, DisplayName                                                                                           string
+	BaseBranch, CheckoutBranch, BranchPolicyID, DisplayName, CheckoutSource, ExpectedOrigin                                           string
+	PRNumber                                                                                                                          int
+	FreshBranch, ConfirmDiscard                                                                                                       bool
+	NewBranchName                                                                                                                     string
+	ConsentedDirtyFiles                                                                                                               []string
 }
 
 type AttachWorkspaceSourcesRequest struct {
@@ -78,6 +83,28 @@ type WorkspaceSourceMaterializer interface {
 // launch/resume recomputes the authoritative provider union.
 type WorkspaceSourceProviderRefresher interface {
 	RefreshTaskMCPProviders(context.Context, string) error
+}
+
+// WorkspaceSourceRescanner updates one live session's tracked workspace roots.
+// Adoption and detach use it to add or retire a repository tracker without
+// touching the agent process. Failures are best-effort: the attachment stays
+// authoritative and the next observer snapshot retries.
+type WorkspaceSourceRescanner interface {
+	RescanWorkspaceForSession(ctx context.Context, sessionID, workDir string, sourceRoots ...[]string) error
+}
+
+// WorkspaceSourceRescanExcluder keeps detached checkouts out of discovery
+// while a live session rescans its remaining roots.
+type WorkspaceSourceRescanExcluder interface {
+	RescanWorkspaceForSessionWithExclusions(ctx context.Context, sessionID, workDir string, sourceRoots, excludedRoots []string) error
+}
+
+// NestedWorkspaceExclusioner manages the outer checkout's Git excludes for a
+// worktree nested inside it. It keeps outer status and staging from exposing
+// the nested repository.
+type NestedWorkspaceExclusioner interface {
+	AddNestedWorkspaceExclusion(ctx context.Context, outerRoot, nestedPath string) (bool, error)
+	RemoveNestedWorkspaceExclusion(ctx context.Context, outerRoot, nestedPath string) error
 }
 
 // workspaceSourceProviderRefreshTimeout bounds the best-effort live update
@@ -372,7 +399,27 @@ func (s *Service) prepareRepositoryWorkspaceSource(ctx context.Context, task *mo
 	if _, duplicate := scanForBranchAddDuplicate(existing, id, base, checkout, repo); duplicate != nil {
 		return nil, createdID, false, fmt.Errorf("%w: %v", ErrWorkspaceSourceConflict, duplicate)
 	}
-	return &models.TaskRepository{RepositoryID: id, BaseBranch: base, CheckoutBranch: checkout, Metadata: map[string]interface{}{}}, createdID, false, nil
+	metadata, err := buildTaskRepositoryMetadata(TaskRepositoryInput{
+		CheckoutOptions: input.CheckoutOptions,
+		CheckoutSource:  input.CheckoutSource,
+		ExpectedOrigin:  input.ExpectedOrigin,
+		PRNumber:        input.PRNumber,
+	})
+	if err != nil {
+		return nil, createdID, false, err
+	}
+	selectionSource := models.BaseBranchSelectionSourceExplicit
+	if strings.TrimSpace(input.BaseBranch) == "" {
+		selectionSource = models.BaseBranchSelectionSourceRepositoryDefault
+	}
+	if err := models.PutBaseBranchSelection(metadata, &models.BaseBranchSelection{
+		Version: models.BaseBranchSelectionVersion,
+		Branch:  base,
+		Source:  selectionSource,
+	}); err != nil {
+		return nil, createdID, false, err
+	}
+	return &models.TaskRepository{RepositoryID: id, BaseBranch: base, CheckoutBranch: checkout, Metadata: metadata}, createdID, false, nil
 }
 
 func hasExactWorkspaceSourceRepository(existing []*models.TaskRepository, repositoryID, baseBranch, checkoutBranch string) bool {
@@ -387,6 +434,21 @@ func hasExactWorkspaceSourceRepository(existing []*models.TaskRepository, reposi
 func (s *Service) validateRepositoryWorkspaceSourceInput(ctx context.Context, task *models.Task, input WorkspaceSourceInput) error {
 	if repositoryLocatorCount(input) != 1 {
 		return fmt.Errorf("%w: repository source requires exactly one locator", ErrInvalidWorkspaceSource)
+	}
+	if input.CheckoutSource != "" && input.CheckoutSource != checkoutSourceRemoteOrigin {
+		return fmt.Errorf("%w: unsupported checkout_source %q", ErrInvalidWorkspaceSource, input.CheckoutSource)
+	}
+	if input.CheckoutSource == "" && input.ExpectedOrigin != "" {
+		return fmt.Errorf("%w: expected_origin requires checkout_source", ErrInvalidWorkspaceSource)
+	}
+	if input.CheckoutSource == checkoutSourceRemoteOrigin {
+		if input.GitHubURL != "" || input.RemoteURL != "" || input.Provider != "" || input.ProviderHost != "" ||
+			input.ProviderScope != "" || input.ProviderRepoID != "" || input.ProviderOwner != "" || input.ProviderName != "" {
+			return fmt.Errorf("%w: remote_origin cannot include a client-supplied remote descriptor", ErrInvalidWorkspaceSource)
+		}
+		if strings.TrimSpace(input.ExpectedOrigin) == "" {
+			return fmt.Errorf("%w: remote_origin requires expected_origin", ErrInvalidWorkspaceSource)
+		}
 	}
 	// base_branch may be omitted when the resolved repository has a default
 	// branch. Validate a supplied value here and the effective value after
@@ -407,7 +469,23 @@ func (s *Service) validateRepositoryWorkspaceSourceInput(ctx context.Context, ta
 }
 
 func (s *Service) resolveRepositoryWorkspaceSource(ctx context.Context, task *models.Task, input WorkspaceSourceInput) (string, string, string, error) {
-	id, base, created, err := s.ResolveRepositoryRef(ctx, task.WorkspaceID, TaskRepositoryInput{RepositoryID: input.RepositoryID, LocalPath: input.LocalPath, GitHubURL: input.GitHubURL, RemoteURL: input.RemoteURL, Provider: input.Provider, ProviderHost: input.ProviderHost, ProviderScope: input.ProviderScope, ProviderRepoID: input.ProviderRepoID, ProviderOwner: input.ProviderOwner, ProviderName: input.ProviderName, BaseBranch: input.BaseBranch, ResolveProviderDefaults: true})
+	repositoryInput := TaskRepositoryInput{
+		RepositoryID: input.RepositoryID, LocalPath: input.LocalPath, GitHubURL: input.GitHubURL,
+		RemoteURL: input.RemoteURL, Provider: input.Provider, ProviderHost: input.ProviderHost,
+		ProviderScope: input.ProviderScope, ProviderRepoID: input.ProviderRepoID,
+		ProviderOwner: input.ProviderOwner, ProviderName: input.ProviderName,
+		BaseBranch: input.BaseBranch, CheckoutBranch: input.CheckoutBranch,
+		CheckoutSource: input.CheckoutSource, ExpectedOrigin: input.ExpectedOrigin,
+		ResolveProviderDefaults: true,
+	}
+	var err error
+	if input.CheckoutSource != "" {
+		repositoryInput, err = s.resolveRemoteOriginInput(ctx, task.WorkspaceID, repositoryInput)
+		if err != nil {
+			return "", "", "", err
+		}
+	}
+	id, base, created, err := s.ResolveRepositoryRef(ctx, task.WorkspaceID, repositoryInput)
 	if err != nil {
 		return "", "", "", classifyWorkspaceRepositoryError(err)
 	}
@@ -416,7 +494,7 @@ func (s *Service) resolveRepositoryWorkspaceSource(ctx context.Context, task *mo
 		createdID = id
 	}
 	if base == "" {
-		base = input.BaseBranch
+		base = repositoryInput.BaseBranch
 	}
 	return id, base, createdID, nil
 }

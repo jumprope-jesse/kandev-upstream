@@ -6,6 +6,9 @@ import { expectWebkitDialogMotion } from "../../helpers/dialog-webkit-metrics";
 import { useRegularMode } from "../../helpers/regular-mode";
 import { KanbanPage } from "../../pages/kanban-page";
 import { makeGitEnv } from "../../helpers/git-helper";
+import { openTaskRepositoryPicker } from "../../helpers/task-repository-picker";
+import { waitForRepositoryPickerClose } from "../../helpers/task-create-picker";
+import { waitForFiniteAnimations } from "../../helpers/animations";
 
 test.use({ trace: "retain-on-failure" });
 
@@ -161,14 +164,15 @@ test.describe("Branch selector behavior with executor types", () => {
       const dialog = testPage.getByTestId("create-task-dialog");
       await expect(dialog).toBeVisible();
 
-      // Switch to Remote tab and paste via the chip popover.
-      await testPage.getByTestId("source-mode-remote").click();
-      await testPage.getByTestId("remote-repo-chip-trigger").first().click();
-      const pasteInput = testPage.getByTestId("remote-repo-input");
+      // Add a provider URL through the shared repository picker.
+      await expect(dialog.getByTestId("remove-repo-chip").first()).toBeVisible();
+      await dialog.getByTestId("remove-repo-chip").first().click();
+      await openTaskRepositoryPicker(testPage);
+      const pasteInput = testPage.getByTestId("task-repository-picker-input");
       await pasteInput.fill("https://github.com/branch-test-owner/branch-test-repo");
       await pasteInput.press("Enter");
-      await expect(testPage.getByTestId("remote-repo-popover-content")).toHaveCount(0);
-      await expect(testPage.getByTestId("remote-repo-chip-trigger")).toBeFocused();
+      await expect(testPage.getByTestId("workspace-source-menu")).toBeHidden();
+      await expect(testPage.getByTestId("remote-repo-chip-trigger")).toBeVisible();
 
       // Select local executor profile
       const executorSelector = testPage.getByTestId("executor-profile-selector");
@@ -304,6 +308,9 @@ test.describe("Fresh-branch flow", () => {
       .getByRole("option", { name: new RegExp(`^${escapeRe(repoName)}\\b`, "i") })
       .first()
       .click();
+    await waitForRepositoryPickerClose(testPage);
+    await expect(testPage.getByTestId("repo-chip-trigger").first()).toContainText(repoName);
+    await expect(testPage.getByTestId("repo-chip-trigger").first()).toBeFocused();
     await testPage.getByTestId("executor-profile-selector").click();
     await testPage
       .getByRole("option", { name: new RegExp(`^${escapeRe(profileName)}\\b`, "i") })
@@ -508,18 +515,19 @@ test.describe("Fresh-branch flow", () => {
       await expect(testPage.getByTestId("create-task-dialog")).toBeVisible();
       await testPage.getByTestId("task-title-input").fill("Hide toggle");
       await testPage.getByTestId("task-description-input").fill("github url");
-      // Switch to Remote tab and paste via the chip popover.
-      await testPage.getByTestId("source-mode-remote").click();
-      await testPage.getByTestId("remote-repo-chip-trigger").first().click();
-      const pasteInput = testPage.getByTestId("remote-repo-input");
+      // Add a provider URL through the shared repository picker.
+      await expect(testPage.getByTestId("remove-repo-chip").first()).toBeVisible();
+      await testPage.getByTestId("remove-repo-chip").first().click();
+      await openTaskRepositoryPicker(testPage);
+      const pasteInput = testPage.getByTestId("task-repository-picker-input");
       await pasteInput.fill("https://github.com/branch-test-owner/branch-test-repo");
       await pasteInput.press("Enter");
-      // Finish the repository popover's focus restoration before opening the executor picker.
-      await expect(testPage.getByTestId("remote-repo-chip-trigger").first()).toBeFocused();
+      await expect(testPage.getByTestId("workspace-source-menu")).toBeHidden();
+      await expect(testPage.getByTestId("remote-repo-chip-trigger")).toBeVisible();
       await testPage.getByTestId("executor-profile-selector").click();
       await testPage.getByRole("option", { name: /E2E Fresh Branch GH/i }).click();
 
-      // Toggle is gated behind isLocalExecutor && !useRemote, so it must not render.
+      // Fresh branches are available only for local repository rows.
       await expect(testPage.getByTestId("fresh-branch-toggle")).toHaveCount(0);
     } finally {
       await apiClient.deleteExecutorProfile(profile.id).catch(() => {});
@@ -592,6 +600,8 @@ test.describe("Fresh-branch flow", () => {
         .getByRole("option", { name: new RegExp(`^${setup.repoName}\\b`, "i") })
         .first()
         .click();
+      await waitForRepositoryPickerClose(testPage);
+      await expect(testPage.getByTestId("repo-chip-trigger").first()).toBeFocused();
 
       const executorSelector = testPage.getByTestId("executor-profile-selector");
       await executorSelector.click();
@@ -652,13 +662,19 @@ test.describe("Branch refresh + filter", () => {
     await expect(testPage.getByTestId("create-task-dialog")).toBeVisible();
     await testPage.getByTestId("task-title-input").fill("Refresh button test");
     await testPage.getByTestId("task-description-input").fill("triggers git fetch");
-    await testPage.getByTestId("repo-chip-trigger").first().click();
+    const repoSelector = testPage.getByTestId("repo-chip-trigger").first();
+    await repoSelector.click();
     // Repository names are not unique after earlier specs register additional
     // worktrees. cmdk's stable data-value is the repository ID.
     await testPage.locator(`[cmdk-item][data-value="${seedData.repositoryId}"]`).click();
+    await waitForRepositoryPickerClose(testPage);
+    await expect(repoSelector).toBeFocused();
     // Worktree executor → branch selector enabled and refresh button visible.
     await testPage.getByTestId("executor-profile-selector").click();
-    await testPage.getByRole("option", { name: worktreeProfileName }).click();
+    const worktreeOption = testPage.getByRole("option", { name: worktreeProfileName });
+    await expect(worktreeOption).toBeVisible();
+    await waitForFiniteAnimations(worktreeOption);
+    await worktreeOption.click();
     await expect(testPage.getByTestId("executor-profile-selector")).toBeFocused();
 
     const branchSelector = testPage.getByTestId("branch-chip-trigger").first();
@@ -741,11 +757,14 @@ test.describe("Branch refresh + filter", () => {
     await expect(testPage.getByTestId("create-task-dialog")).toBeVisible();
     await testPage.getByTestId("task-title-input").fill("Filter ranking test");
     await testPage.getByTestId("task-description-input").fill("exact match wins");
-    await testPage.getByTestId("repo-chip-trigger").first().click();
+    const repoSelector = testPage.getByTestId("repo-chip-trigger").first();
+    await repoSelector.click();
     await testPage
       .getByRole("option", { name: new RegExp(`^${repoName}\\b`, "i") })
       .first()
       .click();
+    await waitForRepositoryPickerClose(testPage);
+    await expect(repoSelector).toBeFocused();
     await testPage.getByTestId("executor-profile-selector").click();
     await testPage.getByRole("option", { name: worktreeProfileName }).click();
     // Finish the executor popover's focus restoration before opening the next picker.

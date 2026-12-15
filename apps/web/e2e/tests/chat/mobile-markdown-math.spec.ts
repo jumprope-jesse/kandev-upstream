@@ -1,3 +1,4 @@
+import { switchMobileTaskView } from "../../helpers/mobile-task-views";
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect, type SeedData } from "../../fixtures/test-base";
@@ -43,7 +44,7 @@ async function openMarkdownPreview(
   const session = new SessionPage(testPage);
   await session.waitForLoad();
   await session.waitForChatIdle({ timeout: 30_000 });
-  await testPage.getByRole("button", { name: "Files", exact: true }).tap();
+  await switchMobileTaskView(testPage, "Files");
   await expect(session.files).toBeVisible({ timeout: 5_000 });
   const fileNode = await session.fileTree.waitForFileTreeNode(fileName);
   await fileNode.tap();
@@ -51,7 +52,6 @@ async function openMarkdownPreview(
   await expect(viewer).toBeVisible({ timeout: 10_000 });
   const previewToggle = viewer.getByTestId("markdown-preview-toggle");
   await expect(previewToggle).toBeVisible({ timeout: 10_000 });
-  await previewToggle.tap();
   await expect(viewer.getByTestId("markdown-preview")).toBeVisible({ timeout: 10_000 });
 }
 

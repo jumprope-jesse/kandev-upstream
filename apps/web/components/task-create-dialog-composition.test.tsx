@@ -113,6 +113,7 @@ vi.mock("@/components/task-create-dialog-state", () => ({
     ],
     snapshots: {},
     workspaceSnapshotRead: {},
+    selectedWorkflowSteps: { status: "idle", steps: [], retry: () => undefined },
     repositories: [],
     repositoriesLoading: false,
     taskCreateLastUsed: {},
@@ -123,6 +124,10 @@ vi.mock("@/components/task-create-dialog-state", () => ({
       compatibleAgentProfiles: [],
       workspaceDefaults: {},
       isLocalExecutor: false,
+      executorSourcePolicy: {
+        capabilities: { requiresCloneableLocalRepository: false },
+        incompatible: false,
+      },
       isPassthroughProfile: false,
       agentProfileOptions: [],
       noCompatibleAgent: mocks.blocked,

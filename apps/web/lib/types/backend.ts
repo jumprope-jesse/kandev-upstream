@@ -15,6 +15,9 @@ import type {
 } from "./task-plan-events";
 import type { CaptureRequest } from "@/lib/logger/capture";
 import type { AgentUpdateJob } from "@/lib/api/domains/agent-update-api";
+import type { WorkflowPayload } from "./workflow-payload";
+
+export type { WorkflowPayload } from "./workflow-payload";
 
 export const SYSTEM_AGENT_RUNTIME_STATUS_CHANGED = "system.agent_runtime.status_changed" as const;
 
@@ -104,7 +107,7 @@ export type TaskReorderedPayload = {
   tasks: Array<{ id: string; position: number }>;
 };
 
-export type TaskEventPayload = {
+export type TaskEventPayload = Pick<import("./http").Task, "flag_note"> & {
   task_id: string;
   workspace_id?: string;
   workflow_id: string;
@@ -136,6 +139,7 @@ export type TaskEventPayload = {
     updated_at?: string;
   }>;
   primary_session_id?: string | null;
+  quick_chat_creation_id?: string;
   primary_session_state?: TaskSessionState | null;
   primary_session_pending_action?: TaskPendingAction | null;
   task_pending_action?: TaskPendingAction | null;
@@ -159,12 +163,10 @@ export type TaskEventPayload = {
   created_at?: string;
   labels?: string | string[] | null;
   is_ephemeral: boolean;
-  /** Task origin (e.g. "manual", "automation_run"). */
-  origin?: string;
+  origin?: string; // Task origin (e.g. "manual", "automation_run").
   parent_id?: string | null;
   metadata?: Record<string, unknown> | null;
-  /** Deletion reason on task.deleted (e.g. "pr_approved_by_user"). Absent otherwise. */
-  reason?: string;
+  reason?: string; // Deletion reason on task.deleted (e.g. "pr_approved_by_user").
   status_summary?: TaskStatusSummary | null;
 };
 
@@ -294,20 +296,6 @@ export type WorkspacePayload = {
   updated_at?: string;
 };
 
-export type WorkflowPayload = {
-  id: string;
-  workspace_id: string;
-  name: string;
-  description?: string;
-  prompt?: string;
-  agent_profile_id?: string;
-  hidden?: boolean;
-  /** Phase 2 (ADR-0004) UX hint — frontend-only. */
-  style?: "kanban" | "office" | "custom";
-  created_at?: string;
-  updated_at?: string;
-};
-
 export type StepPayload = {
   id: string;
   workflow_id: string;
@@ -329,7 +317,7 @@ export type StepPayload = {
   wip_limit?: number;
   pull_from_step_id?: string | null;
   /** Phase 2 (ADR-0004) UX hint — frontend-only. */
-  stage_type?: "work" | "review" | "approval" | "custom";
+  stage_type?: "work" | "review" | "approval" | "custom" | "hold";
   created_at?: string;
   updated_at?: string;
 };
@@ -409,8 +397,7 @@ export type AgentProfileDeletedPayload = {
 
 export type AgentProfileChangedPayload = {
   profile: AgentProfilePayload;
-  /** Sessionless-inference capability for profile events received before agent hydration. */
-  inference_capable?: boolean;
+  inference_capable?: boolean; // Sessionless-inference before agent hydration.
 };
 
 export type UserSettingsUpdatedPayload = Omit<
@@ -437,6 +424,7 @@ export {
   type SessionModelsPayload,
   type SessionMCPStatusPayload,
   type SessionInfoPayload,
+  type SessionPromptSuggestionPayload,
   type SessionTodosPayload,
 } from "./session-runtime-payloads";
 
@@ -469,7 +457,8 @@ export type CanvasLifecyclePayload = {
 export type BackendMessageMap = SessionBackendMessageMap &
   OfficeBackendMessageMap &
   import("@/lib/types/http").WalkthroughBackendMessageMap &
-  import("@/lib/types/review").ReviewBackendMessageMap & {
+  import("@/lib/types/review").ReviewBackendMessageMap &
+  import("./plugins").PluginBackendMessageMap & {
     "prompts.changed": BackendMessage<"prompts.changed", Record<string, never>>;
     "kanban.update": BackendMessage<"kanban.update", KanbanUpdatePayload>;
     "task.reordered": BackendMessage<"task.reordered", TaskReorderedPayload>;
@@ -651,6 +640,7 @@ export type {
   SessionPendingActionChangedPayload,
   TaskSessionNotificationPayload,
   TaskSessionAgentctlPayload,
+  ConfigurationCommandResult,
   TurnEventPayload,
   AvailableCommandPayload,
   AvailableCommandsPayload,

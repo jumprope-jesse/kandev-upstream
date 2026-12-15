@@ -6,6 +6,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useAppStore, useAppStoreApi } from "@/components/state-provider";
 import { linkToTask } from "@/lib/links";
 import { useRouter } from "@/lib/routing/client-router";
+import { mapWorkflowItem } from "@/lib/routing/route-bootstrap";
 import { fetchWorkflowSnapshot, listWorkflows } from "@/lib/api";
 import { useWorkspaceSidebarTasks } from "@/hooks/domains/kanban/use-workspace-sidebar-tasks";
 import {
@@ -15,7 +16,11 @@ import {
 } from "@/hooks/use-task-actions";
 import { useTaskDetachDialog } from "@/hooks/use-detach-task";
 import { useNestTaskByDrag } from "@/hooks/use-nest-task";
-import { useTaskRemoval, useTaskRemovalSuccessNotifier } from "@/hooks/use-task-removal";
+import {
+  usePendingTaskRemovalIds,
+  useTaskRemoval,
+  useTaskRemovalSuccessNotifier,
+} from "@/hooks/use-task-removal";
 import { workspaceModeFromMetadata } from "@/lib/kanban/map-task";
 import { type Repository, type SidebarTaskPageResponse, type Task } from "@/lib/types/http";
 import type { KanbanState } from "@/lib/state/slices";
@@ -42,6 +47,7 @@ import {
 import { generateUUID } from "@/lib/utils";
 import type { AggregatedSidebarTasks } from "../task-session-sidebar-aggregate";
 import { applySidebarPageMetadata } from "../sidebar-page-metadata";
+import type { SidebarTaskQueryOverrides } from "@/hooks/domains/kanban/use-sidebar-page-context";
 
 function findSheetTask(
   state: ReturnType<ReturnType<typeof useAppStoreApi>["getState"]>,
@@ -121,7 +127,11 @@ function buildSheetItems(params: {
 }
 
 // eslint-disable-next-line max-lines-per-function -- task projection and recovery status share one memoized view model
-export function useSheetData(workspaceId: string | null) {
+export function useSheetData(
+  workspaceId: string | null,
+  queryOverrides?: SidebarTaskQueryOverrides,
+  enabled = true,
+) {
   const activeTaskId = useAppStore((state) => state.tasks.activeTaskId);
   const {
     allTasks,
@@ -139,7 +149,7 @@ export function useSheetData(workspaceId: string | null) {
     workspaceContextPending,
     workspaceContextAccessDenied,
     retryWorkspaceContext,
-  } = useWorkspaceSidebarTasks(workspaceId);
+  } = useWorkspaceSidebarTasks(workspaceId, false, queryOverrides, enabled);
   const steps = useAppStore((state) => state.kanban.steps);
   const workspaces = useAppStore((state) => state.workspaces.items);
   const repositoriesByWorkspace = useAppStore((state) => state.repositories.itemsByWorkspaceId);
@@ -320,12 +330,7 @@ async function switchWorkspace(newWorkspaceId: string, opts: SheetNavOptions) {
           ...state.workflows.items.filter(
             (w: { workspaceId: string }) => w.workspaceId !== newWorkspaceId,
           ),
-          ...newWorkspaceWorkflows.map((w) => ({
-            id: w.id,
-            workspaceId: w.workspace_id,
-            name: w.name,
-            hidden: w.hidden,
-          })),
+          ...newWorkspaceWorkflows.map(mapWorkflowItem),
         ],
         activeId: firstWorkflow.id,
         taskWorkflowCoverage,
@@ -471,6 +476,7 @@ function buildKanbanTaskUpsert(
     workflowStepId: task.workflow_step_id,
     title: task.title,
     description: task.description,
+    flagNote: task.flag_note ?? existing?.flagNote,
     position: task.position ?? 0,
     state: task.state,
     priority: task.priority,
@@ -637,6 +643,7 @@ function useSheetNestTask(pageTasks: readonly TaskSwitcherItem[]) {
 export function useSheetArchiveActions(
   store: ReturnType<typeof useAppStoreApi>,
   archiveAndSwitch: ReturnType<typeof useArchiveAndSwitchTask>,
+  workspaceId: string | null,
 ) {
   const { t } = useTranslation();
   const [archivingTask, setArchivingTask] = useState<{
@@ -644,20 +651,18 @@ export function useSheetArchiveActions(
     title: string;
     executorType?: string | null;
   } | null>(null);
-  const [isArchiving, setIsArchiving] = useState(false);
-  const [archivingTaskId, setArchivingTaskId] = useState<string | null>(null);
+  const pendingRemovalTaskIds = usePendingTaskRemovalIds(store, workspaceId);
+  // Each confirmation target reads its own accepted operation, so finishing
+  // another archive cannot clear this dialog's busy state.
+  const isArchiving = archivingTask !== null && pendingRemovalTaskIds.has(archivingTask.id);
 
   const runArchive = useCallback(
     async (taskId: string, opts?: TaskActionOptions) => {
-      setIsArchiving(true);
-      setArchivingTaskId(taskId);
       try {
         await archiveAndSwitch(taskId, opts);
       } catch (error) {
         console.error("Failed to archive task:", error);
       } finally {
-        setIsArchiving(false);
-        setArchivingTaskId((current) => (current === taskId ? null : current));
         setArchivingTask((current) => (current?.id === taskId ? null : current));
       }
     },
@@ -691,7 +696,6 @@ export function useSheetArchiveActions(
   return {
     handleArchiveTask,
     archivingTask,
-    archivingTaskId,
     setArchivingTask,
     isArchiving,
     handleArchiveConfirm,
@@ -720,7 +724,7 @@ export function useSheetActions(
   const setActiveSession = useAppStore((state) => state.setActiveSession);
   const store = useAppStoreApi();
   const archiveAndSwitch = useArchiveAndSwitchTask();
-  const archiveActions = useSheetArchiveActions(store, archiveAndSwitch);
+  const archiveActions = useSheetArchiveActions(store, archiveAndSwitch, workspaceId);
   const notifySuccess = useTaskRemovalSuccessNotifier();
   const { runTaskRemoval, loadTaskSessionsForTask } = useTaskRemoval({
     store,

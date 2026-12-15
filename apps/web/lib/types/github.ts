@@ -1,12 +1,15 @@
 // GitHub integration types
 
+import type { WorkspaceResourceAuthority } from "./workspace-resource-authority";
 import type { GitHubAppRegistration } from "./github-app";
 import type { GitHubPRDiscoveryHealth } from "./github-pr-discovery";
-import type { CheckRun, WorkflowAttention } from "./github-checks";
+import type { CheckRun, CheckSummary, WorkflowAttention } from "./github-checks";
+import type { ForkCIApprovalOptions } from "./fork-ci-approval";
 
 export * from "./github-app";
 export * from "./github-pr-discovery";
 export * from "./github-checks";
+export type { ForkCIApprovalOptions } from "./fork-ci-approval";
 
 export type GitHubAuthMethod =
   | "gh_cli"
@@ -29,7 +32,7 @@ export type GitHubAuthPrincipal = {
   user_id?: string;
 };
 
-export type GitHubAutomationConnection = {
+export type GitHubAutomationConnection = WorkspaceResourceAuthority & {
   workspace_id: string;
   source: GitHubConnectionSource;
   github_host: string;
@@ -75,7 +78,7 @@ export type AuthDiagnostics = {
   exit_code: number;
 };
 
-export type GitHubStatus = {
+export type GitHubStatus = WorkspaceResourceAuthority & {
   workspace_id?: string;
   automation?: GitHubAutomationConnection | null;
   personal?: GitHubPersonalConnection | null;
@@ -119,6 +122,7 @@ export type GitHubRateLimitUpdate = {
 };
 
 export type GitHubPR = {
+  github_host?: string;
   number: number;
   title: string;
   body?: string;
@@ -194,6 +198,7 @@ export type GitHubPRStatus = {
   checks_total: number;
   checks_passing: number;
   workflow_attention?: WorkflowAttention | null;
+  check_summary?: CheckSummary | null;
 };
 
 export type MergeMethod = "merge" | "squash" | "rebase";
@@ -231,12 +236,15 @@ export type MergeQueueState =
   | (string & {});
 
 export type TaskPR = {
+  github_host?: string;
   id: string;
   workspace_id: string;
   task_id: string;
   /** ID of the task repository this PR belongs to. Empty for legacy single-repo
    *  tasks persisted before multi-repo support. */
   repository_id?: string;
+  /** Write path that created the association: watch, url_link, or observation. */
+  source?: string;
   owner: string;
   repo: string;
   pr_number: number;
@@ -273,6 +281,8 @@ export type TaskPR = {
   head_sha?: string;
   /** Head-scoped GitHub Actions evidence that needs human attention. */
   workflow_attention?: WorkflowAttention | null;
+  /** Last selected detailed check snapshot. Null when never observed. */
+  check_summary?: CheckSummary | null;
   /** Empty when GitHub did not return an active merge-queue entry. */
   merge_queue_state?: MergeQueueState;
   merge_queue_entry_id?: string;
@@ -348,6 +358,10 @@ export type TaskCIPRAutomationState = {
   last_lifecycle_session_id?: string | null;
   last_error: string | null;
   last_error_kind: string;
+  fork_ci_approval_run_id?: number;
+  fork_ci_approval_run_attempt?: number;
+  fork_ci_approval_head_sha?: string;
+  fork_ci_approval_error_code?: string;
   created_at: string;
   updated_at: string;
 };
@@ -371,6 +385,7 @@ export type TaskPRAutomationOptions = {
 export type TaskCIAutomationOptions = {
   task_id: string;
   workspace_id?: string;
+  fork_ci_approval?: ForkCIApprovalOptions;
   auto_fix_enabled: boolean;
   auto_merge_enabled: boolean;
   auto_fix_prompt_override: string | null;
@@ -400,6 +415,7 @@ export type TaskCIAutomationPatch = {
 };
 
 export type PRWatch = {
+  github_host?: string;
   id: string;
   session_id: string;
   task_id: string;
@@ -419,10 +435,11 @@ export type RepoFilter = {
   name: string;
 };
 
-export type GitHubRepoScopeMode = "all" | "orgs" | "repos";
+export type GitHubRepoScopeMode = "all" | "selected";
 export type TaskGitCredentialsMode = "managed" | "executor";
 
 export type GitHubWorkspaceSettings = {
+  github_host?: string;
   workspace_id: string;
   task_git_credentials_mode?: TaskGitCredentialsMode;
   repo_scope_mode: GitHubRepoScopeMode;
@@ -435,6 +452,7 @@ export type GitHubWorkspaceSettings = {
 };
 
 export type UpdateGitHubWorkspaceSettingsRequest = {
+  expected_host?: string;
   workspace_id: string;
   task_git_credentials_mode?: TaskGitCredentialsMode;
   repo_scope_mode?: GitHubRepoScopeMode;
@@ -450,6 +468,7 @@ export type GitHubOrg = {
 };
 
 export type GitHubRepoInfo = {
+  github_host?: string;
   full_name: string;
   owner: string;
   name: string;
@@ -470,6 +489,7 @@ export type ReviewScope = "user" | "user_and_teams";
 export type CleanupPolicy = "auto" | "always" | "never";
 
 export type ReviewWatch = {
+  github_host?: string;
   id: string;
   workspace_id: string;
   workflow_id: string;
@@ -550,6 +570,7 @@ export type CleanupTasksResponse = {
 // Issue watch types
 
 export type IssueWatch = {
+  github_host?: string;
   id: string;
   workspace_id: string;
   workflow_id: string;
@@ -634,6 +655,7 @@ export type PRCommitDetail = {
 
 // GitHub Issue (separate from Pull Request)
 export type GitHubIssue = {
+  github_host?: string;
   number: number;
   title: string;
   body: string;
@@ -651,6 +673,7 @@ export type GitHubIssue = {
 };
 
 export type TaskIssueLink = {
+  github_host?: string;
   task_id: string;
   task_title: string;
   owner: string;

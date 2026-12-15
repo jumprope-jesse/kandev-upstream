@@ -3,6 +3,7 @@
 import { useTaskSessionMCPSelection } from "@/hooks/domains/session/use-task-session-mcp-selection";
 
 import { forwardRef, useCallback } from "react";
+import { useAppStore } from "@/components/state-provider";
 import type { ContextFile } from "@/lib/state/context-files-store";
 import type { Message } from "@/lib/types/http";
 import type { ReviewComment } from "@/lib/state/slices/comments";
@@ -22,6 +23,7 @@ import {
   type ChatInputContextAreaProps,
   type ChatInputEditorAreaProps,
 } from "./chat-input-body";
+import type { ChatInputToolbarVariant } from "./chat-input-toolbar";
 import type { ContextItem } from "@/lib/types/context";
 import { useUtilityAgentGenerator } from "@/hooks/use-utility-agent-generator";
 import { useIsUtilityConfigured } from "@/hooks/use-is-utility-configured";
@@ -46,6 +48,7 @@ export type MessageAttachment = {
   name?: string;
   size_bytes?: number;
   delivery_mode?: "prompt" | "path";
+  comment_id?: string;
 };
 
 export type ChatInputContainerHandle = {
@@ -60,7 +63,7 @@ export type ChatInputContainerHandle = {
   getAttachments: () => MessageAttachment[];
 };
 
-export type ChatSubmitResult = void | boolean | Promise<void | boolean>;
+export type ChatSubmitResult = void | boolean | "fallback" | Promise<void | boolean | "fallback">;
 
 export type ChatSubmitPayload = {
   message: string;
@@ -136,10 +139,13 @@ type ChatInputContainerProps = {
   onAddContextFile?: (file: ContextFile) => void;
   onImplementPlan?: (fresh: boolean) => void;
   hideSessionsDropdown?: boolean;
-  minimalToolbar?: boolean;
+  toolbarVariant?: ChatInputToolbarVariant;
   hideAgentControls?: boolean;
   /** Hide the plan mode toggle button (for ephemeral/quick chat sessions) */
   hidePlanMode?: boolean;
+  /** Next-prompt suggestion for the current turn, rendered as ghost text. */
+  promptSuggestion?: string | null;
+  onPromptSuggestionDismiss?: () => void;
 };
 
 type ContainerState = ReturnType<typeof useChatInputContainer>;
@@ -232,6 +238,7 @@ function buildEditorAreaProps(
     canCancelAgent:
       p.showCancelAgent !== false &&
       shouldShowCancelAgent(p.isWorking, p.pendingClarification, p.sessionId),
+    hasPendingClarification: Boolean(p.pendingClarification),
     onPlanModeChange: p.onPlanModeChange,
     taskTitle: p.taskTitle,
     taskDescription: p.taskDescription,
@@ -246,8 +253,10 @@ function buildEditorAreaProps(
     isEnhancingPrompt: extras.isEnhancingPrompt,
     isUtilityConfigured: extras.isUtilityConfigured,
     hideSessionsDropdown: p.hideSessionsDropdown,
-    minimalToolbar: p.minimalToolbar,
+    toolbarVariant: p.toolbarVariant,
     hideAgentControls: p.hideAgentControls,
+    promptSuggestion: p.promptSuggestion ?? null,
+    onPromptSuggestionDismiss: p.onPromptSuggestionDismiss,
     hidePlanMode: p.hidePlanMode,
   };
 }
@@ -345,6 +354,7 @@ export const ChatInputContainer = forwardRef<ChatInputContainerHandle, ChatInput
     const { sessionId, taskId, taskTitle, taskDescription, isAgentBusy, isStarting, isSending } =
       props;
     const p = normalizeChatInputProps(props);
+    const escapeCancelsAgent = useAppStore((state) => state.userSettings.escapeCancelsAgent);
     const mcpSelection = useTaskSessionMCPSelection({
       taskId,
       sessionId,
@@ -452,6 +462,7 @@ export const ChatInputContainer = forwardRef<ChatInputContainerHandle, ChatInput
           workspaceId={props.workspaceId}
           uncertainDelivery={props.uncertainDelivery}
           deliveryRecoveryPhase={props.deliveryRecoveryPhase}
+          workspaceRestorable={composerRecovery?.model?.metadata?.workspace_restorable}
           recoveryActions={recoveryActions}
           {...buildStoppedBannerProps(props)}
         />
@@ -471,7 +482,7 @@ export const ChatInputContainer = forwardRef<ChatInputContainerHandle, ChatInput
           showRequestChangesTooltip={p.showRequestChangesTooltip}
           hasPendingComments={s.hasPendingComments}
           planModeEnabled={props.planModeEnabled}
-          showFocusHint={s.showFocusHint}
+          showFocusHint={s.showFocusHint && !(p.promptSuggestion && !s.value.trim())}
           needsRecovery={(props.needsRecovery ?? false) || executorUnavailable}
           addFiles={s.addFiles}
           contextAreaProps={buildContextAreaProps(s, p)}
@@ -484,12 +495,15 @@ export const ChatInputContainer = forwardRef<ChatInputContainerHandle, ChatInput
               />
             ) : null
           }
-          editorAreaProps={buildEditorAreaProps(s, p, {
-            mcpSelection,
-            onEnhancePrompt: promptEnhancement.handleEnhancePrompt,
-            isEnhancingPrompt: promptEnhancement.isEnhancingPrompt,
-            isUtilityConfigured: promptEnhancement.isUtilityConfigured,
-          })}
+          editorAreaProps={{
+            ...buildEditorAreaProps(s, p, {
+              mcpSelection,
+              onEnhancePrompt: promptEnhancement.handleEnhancePrompt,
+              isEnhancingPrompt: promptEnhancement.isEnhancingPrompt,
+              isUtilityConfigured: promptEnhancement.isUtilityConfigured,
+            }),
+            escapeCancelsAgent,
+          }}
         />
       </>
     );
